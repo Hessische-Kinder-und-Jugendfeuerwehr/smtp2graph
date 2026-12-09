@@ -1,0 +1,23 @@
+.github/workflows/hkjf-image.yml
+  s_8c193e641dbcc6::t_059643a8716c47 1-104
+Dockerfile
+  s_8c193e641dbcc6::t_72d9296b6791a1 6-11
+docker/test.sh
+  s_8c193e641dbcc6::t_dd1ce7e54ec0e8 3-5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "16a143add3e2675f3f0d1877f2a67c1770a04bd9",
+  "prompts": {},
+  "sessions": {
+    "s_8c193e641dbcc6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8141bb10-49aa-4eef-a14c-536cefb106e5",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "tim.weinhold <tim.weinhold@hkjf.de>"
+    }
+  }
+}
