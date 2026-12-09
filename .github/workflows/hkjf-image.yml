@@ -1,0 +1,104 @@
+# HKJF image: builds SMTP2Graph from the branch hkjf on the current Node.js LTS, tests the image,
+# scans it with Trivy and publishes it to the GitHub Container Registry:
+#   ghcr.io/hessische-kinder-und-jugendfeuerwehr/smtp2graph:hkjf
+# The stacks in the repositories core-01 and ehrungen-01 (smtp2graph/Dockerfile) pin it by digest.
+# Plan and decisions: repository infra, docs/plans/2026-11-19-smtp2graph.md
+#
+# GitHub-hosted runners only: this repository is public, the self-hosted runner is reserved for
+# private repositories. Pull requests build, test and scan, but never publish. The weekly run
+# picks up security updates of Node.js and Alpine (the base image tag is not pinned on purpose).
+name: HKJF image
+
+on:
+  push:
+    branches: [hkjf]
+  pull_request:
+    branches: [hkjf]
+  schedule:
+    - cron: '0 3 * * 0' # Sundays 03:00 UTC, before Dependabot and Trivy run on Monday
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hkjf-image-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/hessische-kinder-und-jugendfeuerwehr/smtp2graph
+  TRIVY_VERSION: 0.76.2
+  TRIVY_SHA256: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.x'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build SMTP2Graph
+        run: npm run build
+
+      - name: Run tests
+        run: npm run test -- --logging error
+
+      - name: Build image
+        run: |
+          set -eu
+          version=$(node -p "require('./package.json').version")
+          docker build --pull \
+            --build-arg VERSION="$version" \
+            --label org.opencontainers.image.source="https://github.com/${GITHUB_REPOSITORY}" \
+            --label org.opencontainers.image.revision="${GITHUB_SHA}" \
+            --label org.opencontainers.image.version="${version}-hkjf" \
+            --label org.opencontainers.image.description="SMTP2Graph from the HKJF fork (branch hkjf)" \
+            -t smtp2graph:test .
+          docker run --rm --entrypoint node smtp2graph:test --version
+
+      - name: Test image
+        run: docker run --rm -v "$PWD:/data" --entrypoint /bin/test.sh smtp2graph:test --logging error
+
+      - name: Scan image with Trivy
+        run: |
+          set -eu -o pipefail
+          datei="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          cd "$RUNNER_TEMP"
+          curl -sSfLo "$datei" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/${datei}"
+          echo "${TRIVY_SHA256}  ${datei}" | sha256sum -c -
+          tar -xzf "$datei" trivy
+          "$RUNNER_TEMP/trivy" image --scanners vuln --severity HIGH,CRITICAL \
+            --ignore-unfixed --exit-code 1 --no-progress smtp2graph:test
+
+      - name: Publish image
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/hkjf'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu -o pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          tag="hkjf-$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
+          docker tag smtp2graph:test "$IMAGE:$tag"
+          docker tag smtp2graph:test "$IMAGE:hkjf"
+          docker push "$IMAGE:$tag"
+          docker push "$IMAGE:hkjf"
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:hkjf")
+          docker logout ghcr.io
+          {
+            echo "## Published"
+            echo "- Tags: \`hkjf\`, \`$tag\`"
+            echo "- Node.js: $(docker run --rm --entrypoint node smtp2graph:test --version)"
+            echo "- Pin in Dockerfile: \`FROM $IMAGE:hkjf@${digest#*@}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
