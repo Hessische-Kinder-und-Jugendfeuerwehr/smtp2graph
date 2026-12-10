@@ -116,6 +116,6 @@ jobs:
       - name: Fail on audit findings
         if: steps.audit.outcome == 'failure'
         run: |
-          echo "::error::npm audit found HIGH or CRITICAL advisories in the runtime dependencies, see the step Audit runtime dependencies"
-          echo "## npm audit: HIGH or CRITICAL advisories in the runtime dependencies" >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::npm audit failed: HIGH or CRITICAL advisories in the runtime dependencies, or the audit request itself failed. See the log of the step Audit runtime dependencies"
+          echo "## npm audit failed (advisories or audit request), see the log of the step Audit runtime dependencies" >> "$GITHUB_STEP_SUMMARY"
           exit 1
