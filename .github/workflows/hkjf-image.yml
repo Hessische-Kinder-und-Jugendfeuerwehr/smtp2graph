@@ -1,5 +1,6 @@
-# HKJF image: builds SMTP2Graph from the branch hkjf on the current Node.js LTS, tests the image,
-# scans it with Trivy and publishes it to the GitHub Container Registry:
+# HKJF image: builds SMTP2Graph from the branch hkjf on the current Node.js LTS, audits its
+# runtime dependencies, tests the image, scans it with Trivy and publishes it to the GitHub
+# Container Registry:
 #   ghcr.io/hessische-kinder-und-jugendfeuerwehr/smtp2graph:hkjf
 # The stacks in the repositories core-01 and ehrungen-01 (smtp2graph/Dockerfile) pin it by digest.
 # Plan and decisions: repository infra, docs/plans/2026-11-19-smtp2graph.md
@@ -48,6 +49,15 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      # webpack bundles the runtime dependencies into server.js, where Trivy cannot see them.
+      # Pull requests and pushes stop here on HIGH or CRITICAL advisories. Scheduled and manual
+      # runs carry on: their dependencies are the ones already running, and the image still has
+      # to pick up the security updates of Node.js and Alpine. They fail at the end instead.
+      - name: Audit runtime dependencies
+        id: audit
+        continue-on-error: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        run: npm audit --omit=dev --audit-level=high
 
       - name: Build SMTP2Graph
         run: npm run build
@@ -102,3 +112,10 @@ jobs:
             echo "- Node.js: $(docker run --rm --entrypoint node smtp2graph:test --version)"
             echo "- Pin in Dockerfile: \`FROM $IMAGE:hkjf@${digest#*@}\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail on audit findings
+        if: steps.audit.outcome == 'failure'
+        run: |
+          echo "::error::npm audit failed: HIGH or CRITICAL advisories in the runtime dependencies, or the audit request itself failed. See the log of the step Audit runtime dependencies"
+          echo "## npm audit failed (advisories or audit request), see the log of the step Audit runtime dependencies" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
